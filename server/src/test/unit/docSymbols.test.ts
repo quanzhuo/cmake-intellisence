@@ -223,6 +223,41 @@ suite('SymbolListener Comprehensive Tests', () => {
         assert.strictEqual(symbols[2].name, 'VAR3');
         assert.strictEqual(symbols[3].name, 'VAR4');
     });
+
+    test('should use full definition ranges for functions and macros', () => {
+        const input = [
+            'function(MyFunction ARG)',
+            '  set(VAR value)',
+            '  macro(InnerMacro)',
+            '  endmacro()',
+            'endfunction()',
+            'macro(MyMacro)',
+            '  message(STATUS "hello")',
+            'endmacro()',
+        ].join('\n');
+        const symbols = parseSymbols(input);
+
+        assert.strictEqual(symbols.length, 2);
+
+        const func = symbols[0];
+        assert.strictEqual(func.name, 'MyFunction');
+        assert.deepStrictEqual(func.range.start, { line: 0, character: 0 });
+        assert.deepStrictEqual(func.range.end, { line: 4, character: 13 });
+        assert.deepStrictEqual(func.selectionRange.start, { line: 0, character: 9 });
+        assert.deepStrictEqual(func.selectionRange.end, { line: 0, character: 19 });
+
+        const innerMacro = func.children![1];
+        assert.strictEqual(innerMacro.name, 'InnerMacro');
+        assert.deepStrictEqual(innerMacro.range.start, { line: 2, character: 2 });
+        assert.deepStrictEqual(innerMacro.range.end, { line: 3, character: 12 });
+
+        const macro = symbols[1];
+        assert.strictEqual(macro.name, 'MyMacro');
+        assert.deepStrictEqual(macro.range.start, { line: 5, character: 0 });
+        assert.deepStrictEqual(macro.range.end, { line: 7, character: 10 });
+        assert.deepStrictEqual(macro.selectionRange.start, { line: 5, character: 6 });
+        assert.deepStrictEqual(macro.selectionRange.end, { line: 5, character: 13 });
+    });
 });
 
 function parseSymbols(input: string): DocumentSymbol[] {

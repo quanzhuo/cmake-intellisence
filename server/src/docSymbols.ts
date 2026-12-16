@@ -1,22 +1,28 @@
 import { Token } from "antlr4";
 import { DocumentSymbol, Position, Range, SymbolKind } from "vscode-languageserver-protocol";
-import { EndFunctionCmdContext, EndMacroCmdContext, FunctionCmdContext, MacroCmdContext, OptionCmdContext, SetCmdContext } from "./generated/CMakeParser";
+import { FunctionCmdContext, FunctionDefinitionContext, MacroCmdContext, MacroDefinitionContext, OptionCmdContext, SetCmdContext } from "./generated/CMakeParser";
 import CMakeParserListener from "./generated/CMakeParserListener";
 
 export class SymbolListener extends CMakeParserListener {
     private symbols: DocumentSymbol[] = [];
     private scopeStack: DocumentSymbol[] = [];
+    // Keep one entry per definition even if the definition could not be converted to a symbol,
+    // so a malformed definition cannot pop its parent scope.
+    private definitionStack: Array<DocumentSymbol | null> = [];
 
-    private createDocumentSymbol(token: Token, kind: SymbolKind): DocumentSymbol {
+    private createDocumentSymbol(token: Token, kind: SymbolKind, rangeStartToken?: Token): DocumentSymbol {
         const position = Position.create(token.line - 1, token.column);
         const endPosition = Position.create(token.line - 1, token.column + token.text.length);
-        const range: Range = Range.create(position, endPosition);
+        const selectionRange: Range = Range.create(position, endPosition);
+        const range = rangeStartToken
+            ? Range.create(Position.create(rangeStartToken.line - 1, rangeStartToken.column), endPosition)
+            : selectionRange;
 
         return {
             name: token.text,
             kind: kind,
             range: range,
-            selectionRange: range,
+            selectionRange: selectionRange,
             children: []
         };
     }
@@ -31,36 +37,50 @@ export class SymbolListener extends CMakeParserListener {
         this.scopeStack.push(symbol);
     }
 
-    private popSymbol(): void {
-        if (this.scopeStack.length > 0) {
-            this.scopeStack.pop();
-        }
-    }
-
-    private handleFunctionOrMacro(ctx: FunctionCmdContext | MacroCmdContext, kind: SymbolKind): void {
-        const args = ctx.argument_list();
-        if (!args || args.length === 0) {
+    private closeDefinition(endToken: Token | undefined): void {
+        const symbol = this.definitionStack.pop();
+        if (!symbol) {
             return;
         }
-        const nameToken = args[0].start;
-        const symbol = this.createDocumentSymbol(nameToken, kind);
-        this.pushSymbol(symbol);
+        this.scopeStack.pop();
+        if (!endToken) {
+            return;
+        }
+        const endPosition = Position.create(endToken.line - 1, endToken.column + endToken.text.length);
+        symbol.range = Range.create(symbol.range.start, endPosition);
     }
 
-    enterFunctionCmd = (ctx: FunctionCmdContext): void => {
-        this.handleFunctionOrMacro(ctx, SymbolKind.Function);
+    private createFunctionOrMacroSymbol(ctx: FunctionCmdContext | MacroCmdContext, kind: SymbolKind): DocumentSymbol | undefined {
+        const args = ctx.argument_list();
+        if (!args || args.length === 0) {
+            return undefined;
+        }
+        const nameToken = args[0].start;
+        return this.createDocumentSymbol(nameToken, kind, ctx.start);
+    }
+
+    private enterDefinition(cmd: FunctionCmdContext | MacroCmdContext | undefined, kind: SymbolKind): void {
+        const symbol = cmd ? this.createFunctionOrMacroSymbol(cmd, kind) : undefined;
+        if (symbol) {
+            this.pushSymbol(symbol);
+        }
+        this.definitionStack.push(symbol ?? null);
+    }
+
+    enterFunctionDefinition = (ctx: FunctionDefinitionContext): void => {
+        this.enterDefinition(ctx.functionCmd(), SymbolKind.Function);
     };
 
-    exitEndFunctionCmd = (_ctx: EndFunctionCmdContext): void => {
-        this.popSymbol();
+    exitFunctionDefinition = (ctx: FunctionDefinitionContext): void => {
+        this.closeDefinition(ctx.endFunctionCmd()?.stop ?? ctx.stop);
     };
 
-    enterMacroCmd = (ctx: MacroCmdContext): void => {
-        this.handleFunctionOrMacro(ctx, SymbolKind.Function);
+    enterMacroDefinition = (ctx: MacroDefinitionContext): void => {
+        this.enterDefinition(ctx.macroCmd(), SymbolKind.Function);
     };
 
-    exitEndMacroCmd = (_ctx: EndMacroCmdContext): void => {
-        this.popSymbol();
+    exitMacroDefinition = (ctx: MacroDefinitionContext): void => {
+        this.closeDefinition(ctx.endMacroCmd()?.stop ?? ctx.stop);
     };
 
     private handleVariable(ctx: SetCmdContext | OptionCmdContext): void {
