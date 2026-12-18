@@ -1,5 +1,11 @@
 # Change Log
 
+## v0.8.3
+
+Improvements:
+
+* 编辑器中支持函数与宏的粘性滚动
+
 ## v0.8.2
 
 Bug Fixes:
